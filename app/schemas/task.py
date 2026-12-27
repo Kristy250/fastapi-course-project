@@ -1,23 +1,29 @@
+"""Pydantic-схемы задачи для входных и выходных данных API."""
+
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+TaskStatus = Literal["todo", "in_progress", "done", "archived"]
 
 
 class TaskCreate(BaseModel):
-    """Данные для создания задачи."""
-
     title: str = Field(min_length=1, max_length=200)
     description: str | None = None
+    status: TaskStatus = "todo"
 
 
 class TaskUpdate(BaseModel):
-    """Данные для частичного обновления задачи."""
-
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
+    status: TaskStatus | None = None
 
 
 class TaskRead(BaseModel):
-    """Задача, возвращаемая клиенту."""
-
     id: int
     title: str
     description: str | None
+    status: TaskStatus
+    created_at: datetime | None = None
+    updated_at: datetime | None = None

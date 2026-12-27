@@ -9,7 +9,14 @@ from app.schemas.task import TaskCreate, TaskRead, TaskUpdate
 
 def _to_read(task: Task) -> TaskRead:
     """Преобразует ORM-модель в Pydantic-схему ответа."""
-    return TaskRead(id=task.id, title=task.title, description=task.description)
+    return TaskRead(
+        id=task.id,
+        title=task.title,
+        description=task.description,
+        status=task.status,
+        created_at=task.created_at,
+        updated_at=task.updated_at,
+    )
 
 
 class TaskService:
@@ -27,7 +34,7 @@ class TaskService:
         return _to_read(task) if task is not None else None
 
     async def create_task(self, data: TaskCreate) -> TaskRead:
-        task = Task(title=data.title, description=data.description)
+        task = Task(title=data.title, description=data.description, status=data.status)
         self._session.add(task)
         await self._session.commit()
         await self._session.refresh(task)
