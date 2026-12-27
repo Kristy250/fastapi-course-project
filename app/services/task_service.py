@@ -1,51 +1,52 @@
+"""Сервис задач: бизнес-логика CRUD поверх сессии базы данных."""
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.task import Task
 from app.schemas.task import TaskCreate, TaskRead, TaskUpdate
 
 
-class InMemoryStorage:
-    """Хранилище задач в памяти приложения."""
-
-    def __init__(self) -> None:
-        self.tasks: dict[int, TaskRead] = {}
-        self.next_id = 1
+def _to_read(task: Task) -> TaskRead:
+    """Преобразует ORM-модель в Pydantic-схему ответа."""
+    return TaskRead(id=task.id, title=task.title, description=task.description)
 
 
 class TaskService:
-    """Обработка задач: список, чтение, создание, обновление, удаление."""
+    """Операции с задачами. Работает через сессию БД, полученную зависимостью."""
 
-    def __init__(self, storage: InMemoryStorage) -> None:
-        self._storage = storage
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
 
-    def list_tasks(self) -> list[TaskRead]:
-        return list(self._storage.tasks.values())
+    async def list_tasks(self) -> list[TaskRead]:
+        result = await self._session.execute(select(Task).order_by(Task.id))
+        return [_to_read(task) for task in result.scalars().all()]
 
-    def get_task(self, task_id: int) -> TaskRead | None:
-        return self._storage.tasks.get(task_id)
+    async def get_task(self, task_id: int) -> TaskRead | None:
+        task = await self._session.get(Task, task_id)
+        return _to_read(task) if task is not None else None
 
-    def create_task(self, data: TaskCreate) -> TaskRead:
-        task = TaskRead(id=self._storage.next_id, title=data.title, description=data.description)
-        self._storage.tasks[task.id] = task
-        self._storage.next_id += 1
-        return task
+    async def create_task(self, data: TaskCreate) -> TaskRead:
+        task = Task(title=data.title, description=data.description)
+        self._session.add(task)
+        await self._session.commit()
+        await self._session.refresh(task)
+        return _to_read(task)
 
-    def update_task(self, task_id: int, data: TaskUpdate) -> TaskRead | None:
-        task = self._storage.tasks.get(task_id)
+    async def update_task(self, task_id: int, data: TaskUpdate) -> TaskRead | None:
+        task = await self._session.get(Task, task_id)
         if task is None:
             return None
-        updated = task.model_copy(update=data.model_dump(exclude_unset=True))
-        self._storage.tasks[task_id] = updated
-        return updated
+        for field, value in data.model_dump(exclude_unset=True).items():
+            setattr(task, field, value)
+        await self._session.commit()
+        await self._session.refresh(task)
+        return _to_read(task)
 
-    def delete_task(self, task_id: int) -> bool:
-        return self._storage.tasks.pop(task_id, None) is not None
-
-
-STORAGE = InMemoryStorage()
-
-
-def get_task_service() -> TaskService:
-    """Зависимость FastAPI: возвращает сервис поверх общего хранилища.
-
-    Хранилище существует в единственном экземпляре на всё приложение,
-    поэтому данные не теряются между запросами.
-    """
-    return TaskService(STORAGE)
+    async def delete_task(self, task_id: int) -> bool:
+        task = await self._session.get(Task, task_id)
+        if task is None:
+            return False
+        await self._session.delete(task)
+        await self._session.commit()
+        return True
