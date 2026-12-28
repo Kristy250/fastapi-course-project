@@ -1,0 +1,16 @@
+# То, что не должно попасть в образ
+venv/
+__pycache__/
+*.py[cod]
+.git/
+.gitignore
+# Локальные базы данных: в контейнере база живёт в PostgreSQL с томом
+*.db
+# Логи и загруженные файлы: для них есть тома в docker-compose
+logs/
+uploads/
+# Секреты и тестовый артефакт в образ не включаем
+.env
+.pytest_cache/
+tests/
+lab0*_apply.py
