@@ -9,13 +9,19 @@ from app.db.base import Base
 
 
 class User(Base):
-    """Пользователь системы. Пароли и аутентификация появятся в ЛР №5."""
+    """Пользователь системы: пароль в виде bcrypt-хэша и роль."""
 
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(50), unique=True)
     email: Mapped[str] = mapped_column(String(120), unique=True)
+    # Пароль хранится только как bcrypt-хэш. nullable — колонку добавляет
+    # миграция ЛР №5, а у пользователей из прошлых лаб пароля нет
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Роли: admin, manager, user. Первый зарегистрированный получает admin,
+    # иначе роль admin в системе не появилось бы ни у кого
+    role: Mapped[str] = mapped_column(String(20), default="user", server_default="user")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     projects: Mapped[list["Project"]] = relationship(back_populates="owner")
@@ -24,4 +30,4 @@ class User(Base):
     )
 
     def __repr__(self) -> str:
-        return f"User(id={self.id!r}, username={self.username!r})"
+        return f"User(id={self.id!r}, username={self.username!r}, role={self.role!r})"

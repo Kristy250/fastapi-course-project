@@ -1,4 +1,4 @@
-"""Сервис задач: CRUD, пагинация, сортировка, фильтрация, метки."""
+"""Сервис задач: CRUD, пагинация, сортировка, фильтрация, метки, права."""
 
 import math
 from typing import Literal
@@ -8,8 +8,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.project import Project
 from app.models.tag import Tag
 from app.models.task import Task
+from app.models.user import User
 from app.schemas.page import Page
 from app.schemas.tag import TagRead
 from app.schemas.task import TaskCreate, TaskRead, TaskUpdate
@@ -62,6 +64,25 @@ class TaskService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
             )
         return task
+
+    async def _ensure_can_modify(self, task: Task, user: User) -> None:
+        """Права на изменение задачи (методичка ЛР №5).
+
+        Задача внутри проекта — только владелец проекта или admin.
+        Свободная задача вне проекта — любой аутентифицированный пользователь.
+        """
+        if task.project_id is None:
+            return
+        project = await self._session.get(Project, task.project_id)
+        if project is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Project not found"
+            )
+        if user.role != "admin" and project.owner_id != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the project owner or an admin can do this",
+            )
 
     async def list_tasks(
         self,
@@ -120,8 +141,6 @@ class TaskService:
         return task_to_read(task, tags=[])
 
     async def create_in_project(self, project_id: int, data: TaskCreate) -> TaskRead:
-        from app.models.project import Project
-
         project = await self._session.get(Project, project_id)
         if project is None:
             raise HTTPException(
@@ -138,15 +157,18 @@ class TaskService:
         await self._session.refresh(task)
         return task_to_read(task, tags=[])
 
-    async def update_task(self, task_id: int, data: TaskUpdate) -> TaskRead:
+    async def update_task(self, task_id: int, data: TaskUpdate, user: User) -> TaskRead:
         task = await self._get_loaded_task(task_id)
+        await self._ensure_can_modify(task, user)
         for field, value in data.model_dump(exclude_unset=True).items():
             setattr(task, field, value)
         await self._session.commit()
+        await self._session.refresh(task)
         return task_to_read(task)
 
-    async def delete_task(self, task_id: int) -> None:
+    async def delete_task(self, task_id: int, user: User) -> None:
         task = await self._get_loaded_task(task_id)
+        await self._ensure_can_modify(task, user)
         # Комментарии задачи удалятся каскадом (cascade="all, delete-orphan")
         await self._session.delete(task)
         await self._session.commit()
@@ -162,4 +184,5 @@ class TaskService:
         if tag not in task.tags:
             task.tags.append(tag)
         await self._session.commit()
+        await self._session.refresh(task)
         return task_to_read(task)

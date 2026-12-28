@@ -52,35 +52,43 @@ class ProjectService:
             tasks=[task_to_read(task) for task in project.tasks],
         )
 
-    async def create_project(self, data: ProjectCreate) -> ProjectRead:
-        owner = await self._session.get(User, data.owner_id)
-        if owner is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
-            )
+    async def create_project(self, data: ProjectCreate, owner: User) -> ProjectRead:
+        """Создание проекта: владелец — текущий пользователь из токена."""
         project = Project(
             name=data.name,
             description=data.description,
-            owner_id=data.owner_id,
+            owner_id=owner.id,
         )
         self._session.add(project)
         await self._session.commit()
         await self._session.refresh(project)
         return _to_read(project)
 
-    async def update_project(self, project_id: int, data: ProjectUpdate) -> ProjectRead:
+    @staticmethod
+    def _ensure_can_manage(project: Project, user: User) -> None:
+        """Изменять и удалять проект может владелец или admin."""
+        if user.role != "admin" and project.owner_id != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the project owner or an admin can do this",
+            )
+
+    async def update_project(
+        self, project_id: int, data: ProjectUpdate, user: User
+    ) -> ProjectRead:
         project = await self._session.get(Project, project_id)
         if project is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Project not found"
             )
+        self._ensure_can_manage(project, user)
         for field, value in data.model_dump(exclude_unset=True).items():
             setattr(project, field, value)
         await self._session.commit()
         await self._session.refresh(project)
         return _to_read(project)
 
-    async def delete_project(self, project_id: int) -> None:
+    async def delete_project(self, project_id: int, user: User) -> None:
         stmt = (
             select(Project)
             .where(Project.id == project_id)
@@ -91,6 +99,7 @@ class ProjectService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Project not found"
             )
+        self._ensure_can_manage(project, user)
         if project.tasks:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

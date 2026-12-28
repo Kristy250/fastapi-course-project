@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_task_service
+from app.api.deps import CurrentUserDep, get_task_service
 from app.schemas.page import Page
 from app.schemas.task import TaskCreate, TaskRead, TaskStatus, TaskUpdate
 from app.services.task_service import SortField, TaskService
@@ -46,11 +46,15 @@ async def create_task(data: TaskCreate, service: TaskServiceDep) -> TaskRead:
 
 @router.put("/{task_id}", response_model=TaskRead)
 async def update_task(
-    task_id: int, data: TaskUpdate, service: TaskServiceDep
+    task_id: int, data: TaskUpdate, user: CurrentUserDep, service: TaskServiceDep
 ) -> TaskRead:
-    return await service.update_task(task_id, data)
+    """Изменение задачи: владелец проекта или админ (для задач в проекте)."""
+    return await service.update_task(task_id, data, user)
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_task(task_id: int, service: TaskServiceDep) -> None:
-    await service.delete_task(task_id)
+async def delete_task(
+    task_id: int, user: CurrentUserDep, service: TaskServiceDep
+) -> None:
+    """Удаление задачи: владелец проекта или админ (для задач в проекте)."""
+    await service.delete_task(task_id, user)

@@ -24,6 +24,7 @@ def _to_read(comment: Comment) -> CommentRead:
             id=user.id,
             username=user.username,
             email=user.email,
+            role=user.role,
             created_at=user.created_at,
         ) if user is not None else None,
     )
@@ -53,14 +54,12 @@ class CommentService:
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_to_read(comment) for comment in rows]
 
-    async def create_comment(self, task_id: int, data: CommentCreate) -> CommentRead:
+    async def create_comment(
+        self, task_id: int, data: CommentCreate, user: User
+    ) -> CommentRead:
+        """Создание комментария: автор — текущий пользователь из токена."""
         await self._require_task(task_id)
-        user = await self._session.get(User, data.user_id)
-        if user is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
-            )
-        comment = Comment(content=data.content, task_id=task_id, user_id=data.user_id)
+        comment = Comment(content=data.content, task_id=task_id, user_id=user.id)
         self._session.add(comment)
         await self._session.commit()
         await self._session.refresh(comment)

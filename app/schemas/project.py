@@ -8,10 +8,10 @@ from app.schemas.task import TaskRead
 
 
 class ProjectCreate(BaseModel):
+    # С ЛР №5 владельцем проекта становится текущий пользователь из токена,
+    # owner_id из тела запроса больше не принимается
     name: str = Field(min_length=1, max_length=100)
     description: str | None = None
-    # До ЛР №5 (аутентификации) владелец передаётся в теле запроса
-    owner_id: int
 
 
 class ProjectUpdate(BaseModel):

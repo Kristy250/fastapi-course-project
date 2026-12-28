@@ -8,10 +8,9 @@ from app.schemas.user import UserRead
 
 
 class CommentCreate(BaseModel):
+    # С ЛР №5 автор комментария — текущий пользователь из токена,
+    # в теле запроса больше не передаётся
     content: str = Field(min_length=1, max_length=1000)
-    # До ЛР №5 (аутентификации) пользователь передаётся в теле запроса;
-    # после добавления JWT его заменит текущий пользователь из токена
-    user_id: int
 
 
 class CommentRead(BaseModel):
