@@ -17,7 +17,7 @@ task_tag = Table(
 
 
 class Task(Base):
-    """Задача. Может принадлежать проекту, иметь метки и комментарии."""
+    """Задача. Может принадлежать проекту, иметь метки, комментарии и вложения."""
 
     __tablename__ = "tasks"
 
@@ -39,6 +39,9 @@ class Task(Base):
         secondary=task_tag, back_populates="tasks"
     )
     comments: Mapped[list["Comment"]] = relationship(
+        back_populates="task", cascade="all, delete-orphan"
+    )
+    attachments: Mapped[list["Attachment"]] = relationship(
         back_populates="task", cascade="all, delete-orphan"
     )
 

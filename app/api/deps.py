@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decode_token
 from app.db.session import get_session
 from app.models.user import User
+from app.services.attachment_service import AttachmentService
 from app.services.comment_service import CommentService
 from app.services.project_service import ProjectService
 from app.services.task_service import TaskService
@@ -88,3 +89,8 @@ async def get_project_service(session: SessionDep) -> ProjectService:
 async def get_comment_service(session: SessionDep) -> CommentService:
     """Зависимость: сервис комментариев."""
     return CommentService(session)
+
+
+async def get_attachment_service(session: SessionDep) -> AttachmentService:
+    """Зависимость: сервис вложений."""
+    return AttachmentService(session)
