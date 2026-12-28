@@ -25,7 +25,14 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    # render_as_batch: SQLite не умеет менять ограничения (внешние ключи)
+    # через ALTER TABLE, поэтому Alembic оформляет такие изменения
+    # пересозданием таблицы (batch mode) — официальный способ для SQLite
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        render_as_batch=True,
+    )
     with context.begin_transaction():
         context.run_migrations()
 

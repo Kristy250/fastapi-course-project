@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.tag import TagRead
+
 TaskStatus = Literal["todo", "in_progress", "done", "archived"]
 
 
@@ -27,3 +29,5 @@ class TaskRead(BaseModel):
     status: TaskStatus
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    project_id: int | None = None
+    tags: list[TagRead] = []
