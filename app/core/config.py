@@ -1,23 +1,56 @@
-"""Настройки приложения. Значения берутся из переменных окружения (.env)."""
+"""Настройки приложения: pydantic-settings.
 
-import os
+Значения читаются из переменных окружения и файла .env. Переменные
+окружения имеют приоритет над .env — на этом держатся тесты: conftest
+ставит MAX_FILE_SIZE_MB=1 до импорта приложения, и он не перетирается
+значением из .env.
+"""
 
-from dotenv import load_dotenv
+from functools import lru_cache
 
-load_dotenv()
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# По умолчанию — SQLite (файл app.db в корне проекта).
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./app.db")
-APP_DEBUG = os.getenv("APP_DEBUG", "false").lower() == "true"
 
-# Аутентификация (ЛР №5)
-SECRET_KEY = os.getenv("SECRET_KEY", "dev-secret-change-me-in-production")
-TOKEN_ALGORITHM = os.getenv("TOKEN_ALGORITHM", "HS256")
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
-REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
+class Settings(BaseSettings):
+    """Каждое поле читается из одноимённой переменной окружения (регистр не важен)."""
 
-# Файлы (ЛР №6): лимит размера вложения задаётся в .env (в МиБ)
-MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "5"))
-MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024
-UPLOAD_DIR = os.getenv("UPLOAD_DIR", "uploads")
-LOG_DIR = os.getenv("LOG_DIR", "logs")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # База данных
+    database_url: str = "sqlite+aiosqlite:///./app.db"
+
+    # Режим отладки
+    app_debug: bool = False
+
+    # Аутентификация (ЛР №5)
+    secret_key: str = "dev-secret-change-me-in-production"
+    token_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 30
+    refresh_token_expire_days: int = 7
+
+    # Файлы (ЛР №6)
+    max_file_size_mb: int = 5
+    upload_dir: str = "uploads"
+    log_dir: str = "logs"
+
+    # Логирование (ЛР №8)
+    log_level: str = "INFO"
+
+    @property
+    def max_file_size(self) -> int:
+        """Лимит размера вложения в байтах."""
+        return self.max_file_size_mb * 1024 * 1024
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Единственный экземпляр настроек на процесс."""
+    return Settings()
+
+
+settings = get_settings()

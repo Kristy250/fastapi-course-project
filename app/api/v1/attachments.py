@@ -1,17 +1,16 @@
-"""Маршруты вложений: загрузка, список, скачивание, удаление."""
+"""Маршруты вложений: загрузка, список, скачивание, удаление.
 
-from typing import Annotated
+Единственная «толстая» часть — сборка FileResponse для скачивания:
+это формирование ответа, а не бизнес-логика, поэтому остаётся в маршруте.
+"""
 
-from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, UploadFile, status
 from fastapi.responses import FileResponse
 
-from app.api.deps import CurrentUserDep, get_attachment_service
+from app.api.deps import AttachmentServiceDep, CurrentUserDep
 from app.schemas.attachment import AttachmentRead
-from app.services.attachment_service import AttachmentService
 
 router = APIRouter(tags=["attachments"])
-
-AttachmentServiceDep = Annotated[AttachmentService, Depends(get_attachment_service)]
 
 
 @router.post(

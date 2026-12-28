@@ -1,14 +1,9 @@
-from typing import Annotated
+from fastapi import APIRouter, status
 
-from fastapi import APIRouter, Depends, status
-
-from app.api.deps import CurrentUserDep, get_comment_service
+from app.api.deps import CommentServiceDep, CurrentUserDep
 from app.schemas.comment import CommentCreate, CommentRead
-from app.services.comment_service import CommentService
 
 router = APIRouter(tags=["comments"])
-
-CommentServiceDep = Annotated[CommentService, Depends(get_comment_service)]
 
 
 @router.post(

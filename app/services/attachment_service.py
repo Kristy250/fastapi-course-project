@@ -1,20 +1,34 @@
-"""Сервис вложений: загрузка файлов на диск, метаданные в БД, права."""
+"""Сервис вложений: проверки файлов, права, фоновая задача.
 
+Файлы сохраняются на диск (не SQL) — это тоже зона сервиса;
+метаданные в БД идут через AttachmentRepository.
+"""
+
+import logging
 import os
 import uuid
 from pathlib import Path
 
-from fastapi import BackgroundTasks, HTTPException, UploadFile, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import BackgroundTasks, UploadFile
 
 from app.core.background import log_upload_event
-from app.core.config import LOG_DIR, MAX_FILE_SIZE, UPLOAD_DIR
+from app.core.config import settings
+from app.core.exceptions import (
+    ForbiddenError,
+    NotFoundError,
+    PayloadTooLargeError,
+    ValidationError,
+)
 from app.models.attachment import Attachment
 from app.models.project import Project
 from app.models.task import Task
 from app.models.user import User
+from app.repositories.attachments import AttachmentRepository
+from app.repositories.projects import ProjectRepository
+from app.repositories.tasks import TaskRepository
 from app.schemas.attachment import AttachmentRead
+
+logger = logging.getLogger("app.services.attachments")
 
 # Опасные расширения: исполняемые файлы и скрипты. Такой файл запрещено
 # загружать независимо от содержимого — 422
@@ -35,15 +49,20 @@ def attachment_to_read(attachment: Attachment) -> AttachmentRead:
 
 
 class AttachmentService:
-    def __init__(self, session: AsyncSession) -> None:
-        self._session = session
+    def __init__(
+        self,
+        attachments: AttachmentRepository,
+        tasks: TaskRepository,
+        projects: ProjectRepository,
+    ) -> None:
+        self._attachments = attachments
+        self._tasks = tasks
+        self._projects = projects
 
     async def _require_task(self, task_id: int) -> Task:
-        task = await self._session.get(Task, task_id)
+        task = await self._tasks.get(task_id)
         if task is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
-            )
+            raise NotFoundError("Task not found")
         return task
 
     @staticmethod
@@ -53,11 +72,8 @@ class AttachmentService:
         для свободной задачи — любой аутентифицированный."""
         if task.project_id is None:
             return
-        if user.role != "admin" and project.owner_id != user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only the project owner or an admin can do this",
-            )
+        if user.role != "admin" and (project is None or project.owner_id != user.id):
+            raise ForbiddenError("Only the project owner or an admin can do this")
 
     async def create_attachment(
         self,
@@ -69,7 +85,7 @@ class AttachmentService:
         """Проверки, сохранение файла на диск, метаданные в БД, фон-задача."""
         task = await self._require_task(task_id)
         project = (
-            await self._session.get(Project, task.project_id)
+            await self._projects.get(task.project_id)
             if task.project_id is not None
             else None
         )
@@ -77,33 +93,23 @@ class AttachmentService:
 
         original = upload.filename or ""
         if not original:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Filename is required",
-            )
+            raise ValidationError("Filename is required")
         suffix = Path(original).suffix.lower()
         if suffix in FORBIDDEN_EXTENSIONS:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Forbidden file type: {suffix}",
-            )
+            raise ValidationError(f"Forbidden file type: {suffix}")
 
         # Читаем на один байт больше лимита: перерасход памяти невозможен
-        content = await upload.read(MAX_FILE_SIZE + 1)
+        content = await upload.read(settings.max_file_size + 1)
         if not content:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Empty file",
-            )
-        if len(content) > MAX_FILE_SIZE:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"File too large (max {MAX_FILE_SIZE // (1024 * 1024)} MiB)",
+            raise ValidationError("Empty file")
+        if len(content) > settings.max_file_size:
+            raise PayloadTooLargeError(
+                f"File too large (max {settings.max_file_size_mb} MiB)"
             )
 
-        os.makedirs(UPLOAD_DIR, exist_ok=True)
+        os.makedirs(settings.upload_dir, exist_ok=True)
         stored_name = uuid.uuid4().hex + suffix
-        file_path = os.path.join(UPLOAD_DIR, stored_name).replace("\\", "/")
+        file_path = os.path.join(settings.upload_dir, stored_name).replace("\\", "/")
         with open(file_path, "wb") as fh:
             fh.write(content)
 
@@ -115,32 +121,31 @@ class AttachmentService:
             task_id=task_id,
             user_id=user.id,
         )
-        self._session.add(attachment)
-        await self._session.commit()
-        await self._session.refresh(attachment)
+        attachment = await self._attachments.add(attachment)
+        logger.info(
+            "Attachment uploaded: id=%s task_id=%s user=%s size=%s",
+            attachment.id, task_id, user.username, len(content),
+        )
 
         # Фоновая задача: ответ клиенту уходит сразу, лог допишется после
-        background_tasks.add_task(log_upload_event, user.username, original, len(content))
+        background_tasks.add_task(
+            log_upload_event, user.username, original, len(content)
+        )
         return attachment_to_read(attachment)
 
     async def list_for_task(self, task_id: int) -> list[AttachmentRead]:
         """Метаданные всех вложений задачи."""
         await self._require_task(task_id)
-        stmt = select(Attachment).where(Attachment.task_id == task_id).order_by(Attachment.id)
-        rows = (await self._session.execute(stmt)).scalars().all()
-        return [attachment_to_read(attachment) for attachment in rows]
+        rows = await self._attachments.list_for_task(task_id)
+        return [attachment_to_read(a) for a in rows]
 
     async def get_attachment(self, attachment_id: int) -> Attachment:
         """Возвращает запись вложения (для маршрута скачивания)."""
-        attachment = await self._session.get(Attachment, attachment_id)
+        attachment = await self._attachments.get(attachment_id)
         if attachment is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
-            )
+            raise NotFoundError("Attachment not found")
         if not os.path.isfile(attachment.file_path):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="File missing on disk"
-            )
+            raise NotFoundError("File missing on disk")
         return attachment
 
     async def delete_attachment(self, attachment_id: int, user: User) -> None:
@@ -148,26 +153,23 @@ class AttachmentService:
 
         Права: тот, кто загрузил файл, владелец проекта задачи или admin.
         """
-        attachment = await self._session.get(Attachment, attachment_id)
+        attachment = await self._attachments.get(attachment_id)
         if attachment is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
-            )
+            raise NotFoundError("Attachment not found")
         allowed = user.role == "admin" or attachment.user_id == user.id
         if not allowed:
-            task = await self._session.get(Task, attachment.task_id)
+            task = await self._tasks.get(attachment.task_id)
             if task is not None and task.project_id is not None:
-                project = await self._session.get(Project, task.project_id)
+                project = await self._projects.get(task.project_id)
                 allowed = project is not None and project.owner_id == user.id
         if not allowed:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only the uploader, the project owner or an admin can do this",
+            raise ForbiddenError(
+                "Only the uploader, the project owner or an admin can do this"
             )
-        await self._session.delete(attachment)
-        await self._session.commit()
+        await self._attachments.delete(attachment)
         try:
             os.remove(attachment.file_path)
         except OSError:
             # Файла на диске уже нет — метаданные всё равно удалены
             pass
+        logger.info("Attachment deleted: id=%s", attachment_id)

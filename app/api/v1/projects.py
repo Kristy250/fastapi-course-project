@@ -1,17 +1,10 @@
-from typing import Annotated
+from fastapi import APIRouter, status
 
-from fastapi import APIRouter, Depends, status
-
-from app.api.deps import CurrentUserDep, get_project_service, get_task_service
+from app.api.deps import CurrentUserDep, ProjectServiceDep, TaskServiceDep
 from app.schemas.project import ProjectCreate, ProjectDetail, ProjectRead, ProjectUpdate
 from app.schemas.task import TaskCreate, TaskRead
-from app.services.project_service import ProjectService
-from app.services.task_service import TaskService
 
 router = APIRouter(prefix="/projects", tags=["projects"])
-
-ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
-TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
 
 
 @router.get("", response_model=list[ProjectRead])

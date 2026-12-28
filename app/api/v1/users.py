@@ -1,14 +1,10 @@
-from typing import Annotated
+from fastapi import APIRouter
 
-from fastapi import APIRouter, Depends
-
-from app.api.deps import CurrentUserDep, get_user_service
+from app.api.deps import CurrentUserDep, UserServiceDep
 from app.schemas.user import UserRead, UserUpdateMe
 from app.services.user_service import UserService, user_to_read
 
 router = APIRouter(prefix="/users", tags=["users"])
-
-UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 
 # Маршруты /users/me объявлены раньше /users/{user_id},
 # иначе слово "me" распарсится как user_id и вернётся 422

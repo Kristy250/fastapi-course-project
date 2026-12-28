@@ -1,19 +1,26 @@
-"""Сервис комментариев."""
+"""Сервис комментариев: проверка задачи и автор из токена."""
 
-from fastapi import HTTPException, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+import logging
 
+from app.core.exceptions import NotFoundError
 from app.models.comment import Comment
-from app.models.task import Task
 from app.models.user import User
+from app.repositories.comments import CommentRepository
+from app.repositories.tasks import TaskRepository
 from app.schemas.comment import CommentCreate, CommentRead
 from app.schemas.user import UserRead
 
+logger = logging.getLogger("app.services.comments")
 
-def _to_read(comment: Comment) -> CommentRead:
-    user = comment.user
+
+def _to_read(comment: Comment, user: User | None = None) -> CommentRead:
+    """Схема комментария.
+
+    Автор передаётся явно при создании (у нового комментария связь
+    ещё не загружена) или берётся из жадно загруженной связи при списке.
+    """
+    if user is None:
+        user = comment.user
     return CommentRead(
         id=comment.id,
         content=comment.content,
@@ -31,27 +38,19 @@ def _to_read(comment: Comment) -> CommentRead:
 
 
 class CommentService:
-    def __init__(self, session: AsyncSession) -> None:
-        self._session = session
+    def __init__(
+        self, comments: CommentRepository, tasks: TaskRepository
+    ) -> None:
+        self._comments = comments
+        self._tasks = tasks
 
     async def _require_task(self, task_id: int) -> None:
-        task = await self._session.get(Task, task_id)
-        if task is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
-            )
+        if await self._tasks.get(task_id) is None:
+            raise NotFoundError("Task not found")
 
     async def list_comments(self, task_id: int) -> list[CommentRead]:
         await self._require_task(task_id)
-        # Жадная загрузка автора: один запрос на всех, а не по запросу
-        # на каждый комментарий (N+1)
-        stmt = (
-            select(Comment)
-            .where(Comment.task_id == task_id)
-            .order_by(Comment.id)
-            .options(selectinload(Comment.user))
-        )
-        rows = (await self._session.execute(stmt)).scalars().all()
+        rows = await self._comments.list_for_task(task_id)
         return [_to_read(comment) for comment in rows]
 
     async def create_comment(
@@ -60,7 +59,9 @@ class CommentService:
         """Создание комментария: автор — текущий пользователь из токена."""
         await self._require_task(task_id)
         comment = Comment(content=data.content, task_id=task_id, user_id=user.id)
-        self._session.add(comment)
-        await self._session.commit()
-        await self._session.refresh(comment)
-        return _to_read(comment)
+        comment = await self._comments.add(comment)
+        logger.info(
+            "Comment created: id=%s task_id=%s user=%s",
+            comment.id, task_id, user.username,
+        )
+        return _to_read(comment, user=user)

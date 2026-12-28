@@ -1,51 +1,52 @@
-"""Хэширование паролей (bcrypt) и выпуск/проверка JWT-токенов."""
+"""Пароли (bcrypt) и JWT-токены. Секрет и сроки берутся из настроек."""
 
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
 
-from app.core.config import (
-    ACCESS_TOKEN_EXPIRE_MINUTES,
-    REFRESH_TOKEN_EXPIRE_DAYS,
-    SECRET_KEY,
-    TOKEN_ALGORITHM,
-)
+from app.core.config import settings
 
 
 def hash_password(password: str) -> str:
-    """Соль и хэш bcrypt: обратного восстановления пароля из хэша нет."""
+    """bcrypt-хэш с солью: в базе хранится только он, не пароль."""
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    """Сравнивает пароль с сохранённым bcrypt-хэшем."""
-    try:
-        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
-    except ValueError:
-        # Хэш повреждён или отсутствует — вход невозможен
-        return False
+    """Сравнивает пароль с хэшем."""
+    return bcrypt.checkpw(
+        password.encode("utf-8"), password_hash.encode("utf-8")
+    )
 
 
-def _create_token(user_id: int, token_type: str, lifetime: timedelta) -> str:
+def _create_token(user_id: int, token_type: str, expires_delta: timedelta) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user_id),
         "type": token_type,
         "iat": now,
-        "exp": now + lifetime,
+        "exp": now + expires_delta,
     }
-    return jwt.encode(payload, SECRET_KEY, algorithm=TOKEN_ALGORITHM)
+    return jwt.encode(payload, settings.secret_key, algorithm=settings.token_algorithm)
 
 
 def create_access_token(user_id: int) -> str:
-    return _create_token(user_id, "access", timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+    """Access-токен: живёт ACCESS_TOKEN_EXPIRE_MINUTES минут."""
+    return _create_token(
+        user_id, "access", timedelta(minutes=settings.access_token_expire_minutes)
+    )
 
 
 def create_refresh_token(user_id: int) -> str:
-    return _create_token(user_id, "refresh", timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS))
+    """Refresh-токен: живёт REFRESH_TOKEN_EXPIRE_DAYS дней."""
+    return _create_token(user_id, "refresh", timedelta(days=settings.refresh_token_expire_days))
 
 
 def decode_token(token: str) -> dict:
-    """Проверяет подпись и срок жизни; при ошибке бросает jwt.InvalidTokenError."""
-    return jwt.decode(token, SECRET_KEY, algorithms=[TOKEN_ALGORITHM])
+    """Декодирует токен: проверяет подпись и срок жизни.
+
+    Бросает jwt.ExpiredSignatureError (истёк) или jwt.InvalidTokenError
+    (неверная подпись/формат) — их перехватывают зависимости и сервисы.
+    """
+    return jwt.decode(token, settings.secret_key, algorithms=[settings.token_algorithm])

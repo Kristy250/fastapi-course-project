@@ -1,15 +1,10 @@
-from typing import Annotated
+from fastapi import APIRouter
 
-from fastapi import APIRouter, Depends
-
-from app.api.deps import get_task_service
+from app.api.deps import TaskServiceDep
 from app.schemas.tag import TagCreate
 from app.schemas.task import TaskRead
-from app.services.task_service import TaskService
 
 router = APIRouter(tags=["tags"])
-
-TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
 
 
 @router.post("/tasks/{task_id}/tags", response_model=TaskRead)

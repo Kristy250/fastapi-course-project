@@ -1,15 +1,13 @@
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Query, status
 
-from app.api.deps import CurrentUserDep, get_task_service
+from app.api.deps import CurrentUserDep, TaskServiceDep
+from app.repositories.tasks import SortField
 from app.schemas.page import Page
 from app.schemas.task import TaskCreate, TaskRead, TaskStatus, TaskUpdate
-from app.services.task_service import SortField, TaskService
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
-
-TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
 
 
 @router.get("", response_model=Page[TaskRead])

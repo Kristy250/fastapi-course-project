@@ -1,18 +1,22 @@
-"""Сервис проектов."""
+"""Сервис проектов: бизнес-правила владения и изменения.
 
-from fastapi import HTTPException, status
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+Работает только через ProjectRepository; SQL — в репозитории,
+ошибки — доменные исключения.
+"""
 
+import logging
+
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.models.project import Project
-from app.models.task import Task
 from app.models.user import User
+from app.repositories.projects import ProjectRepository
 from app.schemas.project import ProjectCreate, ProjectDetail, ProjectRead, ProjectUpdate
 from app.services.task_service import task_to_read
 
+logger = logging.getLogger("app.services.projects")
 
-def _to_read(project: Project) -> ProjectRead:
+
+def project_to_read(project: Project) -> ProjectRead:
     return ProjectRead(
         id=project.id,
         name=project.name,
@@ -23,26 +27,16 @@ def _to_read(project: Project) -> ProjectRead:
 
 
 class ProjectService:
-    def __init__(self, session: AsyncSession) -> None:
-        self._session = session
+    def __init__(self, repository: ProjectRepository) -> None:
+        self.repository = repository
 
     async def list_projects(self) -> list[ProjectRead]:
-        result = await self._session.execute(select(Project).order_by(Project.id))
-        return [_to_read(project) for project in result.scalars().all()]
+        return [project_to_read(p) for p in await self.repository.list_all()]
 
     async def get_project(self, project_id: int) -> ProjectDetail:
-        # Жадная загрузка в два уровня: задачи проекта и метки каждой задачи.
-        # Два запроса вместо N+1 (по запросу на каждую задачу)
-        stmt = (
-            select(Project)
-            .where(Project.id == project_id)
-            .options(selectinload(Project.tasks).selectinload(Task.tags))
-        )
-        project = (await self._session.execute(stmt)).scalar_one_or_none()
+        project = await self.repository.get_with_tasks(project_id)
         if project is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Project not found"
-            )
+            raise NotFoundError("Project not found")
         return ProjectDetail(
             id=project.id,
             name=project.name,
@@ -53,57 +47,44 @@ class ProjectService:
         )
 
     async def create_project(self, data: ProjectCreate, owner: User) -> ProjectRead:
-        """Создание проекта: владелец — текущий пользователь из токена."""
+        """Владелец проекта — пользователь из токена, а не из тела запроса."""
         project = Project(
             name=data.name,
             description=data.description,
             owner_id=owner.id,
         )
-        self._session.add(project)
-        await self._session.commit()
-        await self._session.refresh(project)
-        return _to_read(project)
+        project = await self.repository.add(project)
+        logger.info(
+            "Project created: id=%s name=%s owner=%s",
+            project.id, project.name, owner.username,
+        )
+        return project_to_read(project)
 
     @staticmethod
     def _ensure_can_manage(project: Project, user: User) -> None:
-        """Изменять и удалять проект может владелец или admin."""
+        """Изменять и удалять проект может владелец или admin (иначе 403)."""
         if user.role != "admin" and project.owner_id != user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only the project owner or an admin can do this",
-            )
+            raise ForbiddenError("Only the project owner or an admin can do this")
 
     async def update_project(
         self, project_id: int, data: ProjectUpdate, user: User
     ) -> ProjectRead:
-        project = await self._session.get(Project, project_id)
+        project = await self.repository.get(project_id)
         if project is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Project not found"
-            )
+            raise NotFoundError("Project not found")
         self._ensure_can_manage(project, user)
         for field, value in data.model_dump(exclude_unset=True).items():
             setattr(project, field, value)
-        await self._session.commit()
-        await self._session.refresh(project)
-        return _to_read(project)
+        await self.repository.commit()
+        await self.repository.refresh(project)
+        return project_to_read(project)
 
     async def delete_project(self, project_id: int, user: User) -> None:
-        stmt = (
-            select(Project)
-            .where(Project.id == project_id)
-            .options(selectinload(Project.tasks))
-        )
-        project = (await self._session.execute(stmt)).scalar_one_or_none()
+        project = await self.repository.get_with_tasks(project_id)
         if project is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Project not found"
-            )
+            raise NotFoundError("Project not found")
         self._ensure_can_manage(project, user)
         if project.tasks:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Project has tasks; delete or move them first",
-            )
-        await self._session.delete(project)
-        await self._session.commit()
+            raise ConflictError("Project has tasks; delete or move them first")
+        await self.repository.delete(project)
+        logger.info("Project deleted: id=%s", project_id)
