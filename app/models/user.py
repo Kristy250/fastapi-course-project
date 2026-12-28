@@ -1,11 +1,20 @@
 """ORM-модель пользователя: таблица users."""
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+if TYPE_CHECKING:
+    # Имена связанных моделей нужны только аннотациям ниже (для линтера и
+    # подсказок); в рантайме модели связываются по строковым именам, поэтому
+    # импорт живёт под TYPE_CHECKING — циклического импорта не возникает
+    from app.models.attachment import Attachment
+    from app.models.comment import Comment
+    from app.models.project import Project
 
 
 class User(Base):

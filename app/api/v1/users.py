@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.api.deps import CurrentUserDep, UserServiceDep
 from app.schemas.user import UserRead, UserUpdateMe
-from app.services.user_service import UserService, user_to_read
+from app.services.user_service import user_to_read
 
 router = APIRouter(prefix="/users", tags=["users"])
 

@@ -13,7 +13,6 @@
 
 import os
 
-import pytest
 import pytest_asyncio
 
 # Лимит размера файла уменьшаем для теста 413. ВАЖНО: настройки читаются

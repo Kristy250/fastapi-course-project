@@ -1,11 +1,18 @@
 """ORM-модель задачи: таблица tasks."""
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Column, DateTime, ForeignKey, String, Table, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.models.attachment import Attachment
+    from app.models.comment import Comment
+    from app.models.project import Project
+    from app.models.tag import Tag
 
 # Промежуточная таблица связи «многие ко многим»: Task <-> Tag
 task_tag = Table(
